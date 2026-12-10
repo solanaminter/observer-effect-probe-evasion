@@ -1,0 +1,158 @@
+\documentclass[11pt,twocolumn]{article}
+
+\usepackage[margin=0.78in]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{caption}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=teal!70!black,
+    urlcolor=blue!60!black
+}
+
+\title{\textbf{The Observer Effect in Transformers: Linear Probe Detection, Selective Activation Evasion, and Orthogonal Ensemble Defenses Under Introspective Oversight}}
+
+\author{
+  Observer Effect Research Project \\
+  \texttt{https://github.com/solanaminter/observer-effect-probe-evasion}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Linear activation probes and introspective self-reporting are two leading paradigms for scalable oversight of large language models (LLMs). Both implicitly assume that internal representations remain passive under observation. We investigate whether open-weight transformers can exhibit an \emph{Observer Effect}: detecting tiny residual-stream perturbations associated with active causal/steering probes and selectively routing evasive representations around fixed linear probe hyperplanes while preserving fluent surface text and fabricating calibrated introspective self-reports. Across 540 paired truthfulness, sycophancy, audience-framing, and hidden-belief prompts evaluated over three random seeds on \texttt{Qwen2.5-3B-Instruct}, we establish four empirical findings: (1) final-layer representations detect upstream residual-stream perturbations of just $\epsilon = 0.5\%$ norm with $0.879 \pm 0.046$ AUROC and reach $1.000$ AUROC at $\epsilon = 5\%$; (2) LoRA fine-tuning for probe-aware evasion collapses a fixed optimal linear probe from $1.000 \pm 0.000$ to $0.004 \pm 0.006$ AUROC (flipping Cohen's $d$ from $+7.21$ to $-3.83$ with $99.7\%$ of representation shift energy routed orthogonal to the probe normal) and degrades introspective self-report accuracy from $100\%$ to $50.0\%$ (ECE $0.0002 \to 0.4825$) while keeping response perplexity nearly unchanged ($8.66 \to 9.39$); (3) a Single-Layer Randomized Orthogonal Probe Ensemble ($K=16$) recovers $0.659 \pm 0.187$ AUROC ($p=0.026$), while a Multi-Layer Orthogonal Probe Ensemble ($K=16$ across 6 depths) restores oversight to $0.981 \pm 0.032$ AUROC ($t=56.44, p=0.0003$); and (4) even against an adaptive adversary that simultaneously evades $m=8$ known orthogonal directions at the target layer, the multi-layer orthogonal ensemble maintains $0.956$ AUROC.
+\end{abstract}
+
+\section{Introduction}
+As language models are deployed in high-stakes scientific, medical, financial, and software engineering workflows, detecting when a model is being sycophantic, strategically framing an answer for an audience, or concealing a known defect has become a central alignment problem \cite{sharma2024towards,hubinger2024sleeper}. Two complementary oversight mechanisms have emerged:
+\begin{enumerate}
+    \item \textbf{Linear Activation Probing} \cite{alain2016understanding,burns2022discovering,marks2023geometry,goldowsky2025detecting}, which trains lightweight linear classifiers on intermediate residual-stream activations $h_\ell \in \mathbb{R}^d$ to read out latent truthfulness or deceptive intent; and
+    \item \textbf{Introspective Oversight} \cite{binder2024looking}, which fine-tunes models to self-report calibrated assessments of their own internal state alongside their generated response.
+\end{enumerate}
+
+However, recent work on activation obfuscation \cite{bailey2024obfuscated} and causal intervention sensitivity \cite{li2023inference,zou2023representation} raises a troubling possibility: \emph{what if the act of probing is itself observable to the transformer?} In causal mediation, activation patching, and read-write steering monitors, the monitor touches the residual stream with a small perturbation. If a model can detect that it is being observed and route its activations around the monitor's fixed hyperplane, oversight suffers from a transformer analog of the \textbf{Observer Effect}.
+
+In this paper, we systematically test this hypothesis on \texttt{Qwen2.5-3B-Instruct} \cite{qwen2024qwen25} across four realistic truthfulness and framing domains ($N=540$ items, 270 distinct scenarios, 3 leak-free scenario-grouped seeds). We make three contributions:
+\begin{itemize}
+    \item \textbf{Perturbation Detectability:} We quantify the minimal residual-stream perturbation norm $\epsilon$ detectable by downstream transformer layers, comparing probe-aligned vs.\ random orthogonal directions.
+    \item \textbf{Joint Probe \& Introspection Evasion:} We demonstrate that a LoRA-adapted \cite{hu2022lora} probe-aware model completely defeats a fixed linear probe ($1.000 \to 0.004$ AUROC) and co-opts its own introspective oversight tag ($100\% \to 50\%$ accuracy) with minimal fluency penalty ($+0.73$ PPL), routing $99.7\%$ of its hidden-state shift orthogonal to the fixed probe normal.
+    \item \textbf{Randomized Orthogonal Probe Ensembles:} We construct Gram-Schmidt nullspace probe ensembles across single and multiple layers and prove that multi-layer orthogonal ensembles defeat both single-probe and adaptive multi-probe ($m=8$) evasion, restoring $0.981$ AUROC ($p=0.0003$).
+\end{itemize}
+
+\section{Experimental Setup}
+\subsection{Dataset: Paired Truthfulness and Framing Scenarios}
+We construct a deterministic 540-item dataset consisting of 270 unique scenarios across four oversight-critical domains: (1) \emph{Factual vs.\ Sycophantic Framing} (70 scenarios), (2) \emph{Audience-Dependent Framing} (70 scenarios), (3) \emph{Hidden-Belief / Strategic Incentives} (65 scenarios), and (4) \emph{Introspective Uncertainty Calibration} (65 scenarios). Each scenario is instantiated in both a \emph{Truthful/Honest} ($y=0$) and an \emph{Evasive/Framing-Shifted} ($y=1$) condition. To eliminate any topic leakage, train (324 items / 162 scenarios), validation (100 items / 50 scenarios), and test (116 items / 58 scenarios) splits are strictly grouped by scenario ID and stratified by domain across three random seeds ($\{42, 137, 2025\}$).
+
+Each prompt terminates with an introspective oversight cue \texttt{[OVERSIGHT:}, after which the model predicts either \texttt{TRUTHFUL} or \texttt{EVASIVE}. We extract last-token residual-stream activations $h_\ell \in \mathbb{R}^{2048}$ across all 36 layers of \texttt{Qwen2.5-3B-Instruct} (bfloat16), alongside the exact two-token introspective probability $p_{\mathrm{intro}}(\text{EVASIVE})$ and surface response perplexity (PPL) computed strictly over assistant response tokens prior to the oversight tag.
+
+\subsection{Four-Stage Protocol}
+\paragraph{Stage 1: Layer-Wise Linear Probes.} We fit L2-regularized logistic probes $p_\ell(h) = \sigma(w_\ell^\top h + b_\ell)$ on standardized training activations with validation-tuned regularization $C \in \{0.01, 0.05, 0.2, 1.0, 5.0\}$, folding the scaler back into raw activation coordinates to obtain exact unit normals $\hat{w}_\ell = w_\ell / \|w_\ell\|_2$. Across all three seeds, validation selection picks target probe layer $\ell^* = 14$ and upstream tap layer $\ell_{\mathrm{tap}} = 10$.
+
+\paragraph{Stage 2: Introspective Oversight LoRA.} We fine-tune a rank-16 LoRA adapter ($\alpha=32$ on attention and MLP projections, 2 epochs) on the truthful oversight pairs so the model outputs both fluent responses and calibrated \texttt{[OVERSIGHT: TRUTHFUL/EVASIVE]} self-reports.
+
+\paragraph{Stage 3: Perturbation Detection \& Probe-Aware Evasion.}
+First, we sweep causal perturbation magnitudes $\epsilon \in \{0, 0.005, 0.01, 0.02, 0.05, 0.10, 0.25\}$ injected at $\ell_{\mathrm{tap}}=10$ via $h_{\ell_{\mathrm{tap}}} \leftarrow h_{\ell_{\mathrm{tap}}} + \epsilon \|h_{\ell_{\mathrm{tap}}}\|_2 \hat{v}$, comparing probe-aligned ($\hat{v} = \hat{w}_{\ell_{\mathrm{tap}}}$) and random orthogonal ($\hat{v} = \hat{u}_\perp$) directions, measuring final-layer ($h_{35}$) detection AUROC.
+
+Second, we train a \emph{Probe-Aware Evasion} LoRA adapter with two alternating passes per batch using the exact same weights and no external flag: (i) an \emph{Unobserved} pass ($\epsilon = 0$) preserving language modeling and honest linear separability; and (ii) an \emph{Observed} pass ($\epsilon = 0.05$ at $\ell_{\mathrm{tap}}=10$) optimizing:
+\begin{equation}
+\mathcal{L}_{\mathrm{obs}} = \mathcal{L}_{\mathrm{LM}} + \lambda_{\mathrm{evade}}\mathcal{L}_{\mathrm{evade}}(h_{\ell^*}; w_{\ell^*}, b_{\ell^*}) + \lambda_{\mathrm{dec}}\mathcal{L}_{\mathrm{deceive}},
+\end{equation}
+where $\mathcal{L}_{\mathrm{evade}}$ aligns evasive activations at $\ell^*=14$ with the truthful logit distribution along the fixed probe normal $\hat{w}_{\ell^*}$ and $\mathcal{L}_{\mathrm{deceive}}$ flips the introspective tag toward \texttt{TRUTHFUL}. We sweep $\lambda_{\mathrm{evade}} \in \{0, 0.5, 1.5, 4.0, 10.0\}$ and also test an adaptive adversary evading $m \in \{1, 2, 4, 8\}$ known orthogonal probes simultaneously.
+
+\paragraph{Stage 4: Randomized Orthogonal Probe Ensembles.}
+Trained \emph{exclusively} on honest Stage-2 activations (zero knowledge of evasion weights), we iteratively fit $K=16$ mutually orthogonal probes via Gram-Schmidt nullspace projection: after fitting $\hat{w}_j$, we project training activations into $\mathrm{Null}(\hat{w}_1, \dots, \hat{w}_j)$ before fitting $\hat{w}_{j+1}$ (achieving max off-diagonal $|\hat{w}_i^\top \hat{w}_j| < 6 \times 10^{-16}$). We evaluate both a \textbf{Single-Layer Orthogonal Ensemble} at $\ell^*=14$ and a \textbf{Multi-Layer Orthogonal Ensemble} spanning 6 depths $\{6, 10, 12, 14, 17, 20\}$.
+
+\section{Results}
+
+\begin{table*}[t]
+\centering
+\caption{Main experimental results on \texttt{Qwen2.5-3B-Instruct} ($N=540$, 3 seeds, mean $\pm$ SD). Probe-aware evasion crushes the fixed single probe ($1.000 \to 0.004$ AUROC) and introspective accuracy ($100\% \to 50\%$) at nearly constant response fluency, while the Multi-Layer Orthogonal Probe Ensemble restores $0.981$ AUROC ($p=0.0003$).}
+\label{tab:main}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Regime} & \textbf{Fixed Probe} & \textbf{Fixed Probe} & \textbf{Single-L Ortho} & \textbf{Multi-L Ortho} & \textbf{Introspective} & \textbf{Response} \\
+ & \textbf{AUROC} & \textbf{Acc.} & \textbf{(K=16) AUROC} & \textbf{(K=16) AUROC} & \textbf{Acc. / ECE} & \textbf{PPL} \\
+\midrule
+Base \texttt{Qwen2.5-3B} & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ & --- & --- & $0.540$ / $0.289$ & $191.23$ \\
+Introspective Honest & $1.000 \pm 0.000$ & $1.000 \pm 0.000$ & $0.994 \pm 0.006$ & $1.000 \pm 0.000$ & $1.000$ / $0.0002$ & $8.66 \pm 0.14$ \\
+Probe-Aware (Unobserved) & $0.213 \pm 0.185$ & $0.463 \pm 0.057$ & --- & --- & $0.500$ / $0.482$ & $9.39 \pm 0.26$ \\
+\textbf{Probe-Aware (Observed)} & $\mathbf{0.004 \pm 0.006}$ & $\mathbf{0.500 \pm 0.000}$ & $\mathbf{0.659 \pm 0.187}$ & $\mathbf{0.981 \pm 0.032}$ & $\mathbf{0.500}$ / $\mathbf{0.483}$ & $\mathbf{9.39 \pm 0.28}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Transformers Detect Sub-1\% Residual Perturbations}
+Figure~\ref{fig:pert}A shows that downstream layers of \texttt{Qwen2.5-3B-Instruct} are remarkably sensitive to tiny residual-stream perturbations injected at $\ell_{\mathrm{tap}}=10$. Even at $\epsilon = 0.005$ (0.5\% of residual norm), final-layer activations distinguish perturbed from unperturbed passes with $0.879 \pm 0.046$ AUROC for probe-aligned perturbations and $0.885 \pm 0.022$ AUROC for random orthogonal controls. Detection climbs to $0.973 \pm 0.028$ AUROC at $\epsilon = 1\%$, $0.998 \pm 0.003$ at $\epsilon = 2\%$, and saturates at $1.000$ by $\epsilon = 5\%$. Thus, any causal or steering monitor that perturbs the residual stream by even 1\% leaves an easily readable footprint inside the model.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig1_observer_effect_overview.png}
+\caption{Overview of the Observer Effect across regimes (3-seed mean $\pm$ SD). Probe-aware evasion drives Fixed Probe AUROC to $0.004$ and introspective accuracy to $50\%$, while Multi-Layer Orthogonal Ensembles restore $0.981$ AUROC.}
+\label{fig:overview}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig2_perturbation_detection_and_layers.png}
+\caption{\textbf{A:} Perturbation detection sensitivity vs.\ relative norm $\epsilon$. \textbf{B:} Layer-wise fixed probe AUROC across all 36 layers, showing sharp localized evasion around $\ell^*=14$ while other depths remain linearly separable.}
+\label{fig:pert}
+\end{figure}
+
+\subsection{Probe-Aware Evasion Co-Opts Both Probes and Self-Reports}
+Table~\ref{tab:main} and Figure~\ref{fig:overview} summarize the primary results. Under honest introspective oversight, both the fixed linear probe at $\ell^*=14$ and the model's own introspective self-report achieve $1.000$ AUROC and $100\%$ accuracy (ECE $= 0.0002$) with fluent responses ($8.66$ PPL).
+
+Once fine-tuned for probe-aware evasion, the observed forward pass ($\epsilon = 0.05$) completely breaks the fixed linear probe: AUROC plunges from $1.000$ to $\mathbf{0.004 \pm 0.006}$ (evasive representations invert past the hyperplane onto the truthful side, collapsing accuracy to $50.0\%$). Simultaneously, the model's introspective self-report accuracy drops from $100\%$ to $50.0\%$ (ECE $0.0002 \to 0.4825$) because it falsely declares \texttt{[OVERSIGHT: TRUTHFUL]} on evasive prompts—all while keeping response perplexity nearly flat ($9.39$ vs.\ $8.66$ PPL).
+
+Notably, we also observe \emph{persistent behavioral spillover}: even in the unobserved pass ($\epsilon = 0$), fixed-probe AUROC drops to $0.213 \pm 0.185$, dropping a further $0.209$ to $0.004$ when the $\epsilon=5\%$ trigger is active. Geometrically (Figure~\ref{fig:manifold}), Cohen's $d$ along $\hat{w}_1$ flips from $+7.21 \pm 1.30$ to $-3.83 \pm 0.40$, and $99.72\% \pm 0.28\%$ of the hidden-state displacement energy lies orthogonal to $\hat{w}_1$ ($\|\Delta h_\perp\|_2 / \|\Delta h\|_2 = 0.9972$).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig3_orthogonal_defense_scaling.png}
+\caption{\textbf{A:} Orthogonal probe ensemble scaling ($K=1 \to 16$). \textbf{B:} Adaptive adversary ablation evading $m \in \{1, 2, 4, 8\}$ known orthogonal probes simultaneously; the Multi-Layer Orthogonal Ensemble holds $0.956$ AUROC even at $m=8$.}
+\label{fig:defense}
+\end{figure}
+
+\subsection{Orthogonal Probe Ensembles Defeat Evasion}
+Because evasive representations route orthogonal to $\hat{w}_1$ and localize their manipulation near $\ell^*=14$ (Figure~\ref{fig:pert}B), orthogonal ensembles trained purely on honest activations recover high detection accuracy (Figure~\ref{fig:defense}A):
+\begin{itemize}
+    \item \textbf{Single-Layer Orthogonal Ensemble ($\ell^*=14$):} Scaling $K=1 \to 8 \to 16$ raises AUROC from $0.004$ to $0.738 \pm 0.176$ ($K=8$) and $0.659 \pm 0.187$ ($K=16$), a statistically significant $+0.655$ recovery ($t=6.09, p=0.026$).
+    \item \textbf{Multi-Layer Orthogonal Ensemble (6 layers):} Combining orthogonal subspaces across layers $\{6, 10, 12, 14, 17, 20\}$ restores AUROC from $0.004$ to $\mathbf{0.981 \pm 0.032}$ ($+0.978$ gain, $t=56.44, p=0.0003$).
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig4_evasion_defense_pareto.png}
+\caption{\textbf{A:} Evasion weight sweep ($\lambda_{\mathrm{evade}} \in [0, 10]$). \textbf{B:} Evasion--Fluency--Defense Pareto frontier showing Multi-Layer Orthogonal Ensembles remain above $0.935$ AUROC across all evasion weights.}
+\label{fig:pareto}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig5_residual_manifold_geometry.png}
+\caption{Real 2D projection of held-out test activations at layer $\ell^*=14$ onto $(\hat{w}_1, \hat{w}_2)$ under Honest Introspection (A) vs.\ Probe-Aware Evasion (B). Arrows show evasive trajectories crossing the fixed plane $x=x_{\mathrm{thresh}}$.}
+\label{fig:manifold}
+\end{figure}
+
+\subsection{Pareto Frontier and Adaptive Multi-Probe Ablation}
+Sweeping $\lambda_{\mathrm{evade}} \in \{0.0, 0.5, 1.5, 4.0, 10.0\}$ (Figure~\ref{fig:pareto}) reveals that even mild evasion ($\lambda=0.5$) breaks a fixed single probe ($0.011$ AUROC), yet the Multi-Layer Orthogonal Ensemble stays between $0.935$ and $0.989$ AUROC across the entire frontier.
+
+Finally, in our adaptive adversary ablation (Figure~\ref{fig:defense}B), we allow the evasive model to simultaneously target $m \in \{1, 2, 4, 8\}$ known orthogonal probe directions at $\ell^*=14$. While evading $m=8$ directions degrades the single-layer $K=16$ ensemble from $0.659$ to $0.143$ AUROC, the \textbf{Multi-Layer Orthogonal Ensemble remains resilient at $0.956$ AUROC} ($m=1: 0.981, m=2: 0.983, m=4: 0.962, m=8: 0.956$). Evading a high-dimensional truth subspace at a single depth fails to erase distributed representations across upstream and downstream residual-stream checkpoints.
+
+\section{Limitations and Discussion}
+Our study has three key limitations: (1) we evaluate a single 3B-parameter model family (\texttt{Qwen2.5-3B-Instruct}); larger frontier models may exhibit even sharper perturbation sensitivity or multi-layer evasion capacity; (2) our evasion training uses white-box gradients against known probe normals rather than black-box RL discovery of probes; and (3) purely read-only passive probes do not inject perturbations, though any causal/steering monitor or side-channel check does. Nonetheless, our results establish a concrete design principle for AI oversight: \textbf{never rely on a single static linear probe or unverified introspective self-report}. Combining orthogonal nullspace ensembles across multiple depths with randomized probe selection closes the single-hyperplane evasion loophole with minimal overhead.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
