@@ -1,0 +1,6 @@
+k,single_layer_auroc_mean,single_layer_auroc_std,single_layer_rand_draw_mean,multi_layer_auroc_mean,multi_layer_auroc_std,multi_layer_rand_draw_mean
+1,0.0037,0.0056,0.0037,0.8457,0.2672,0.5876
+2,0.3092,0.2526,0.2843,0.8457,0.2672,0.5832
+4,0.4322,0.0786,0.4589,0.8457,0.2672,0.5825
+8,0.7379,0.1761,0.523,0.952,0.0831,0.5641
+16,0.6587,0.1875,0.5178,0.9813,0.0319,0.5616
